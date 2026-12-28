@@ -23,6 +23,10 @@ const Rule = struct {
 const Rules = struct {
     list: std.ArrayList(Rule) = .empty,
     positive: bool = false,
+    // Borrowed from patterns. All inclusions must agree before we can
+    // reject a candidate by name without running the matchers.
+    shared_leaf: ?Text = null,
+    simple: bool = true,
 
     fn deinit(self: *Rules, a: Allocator) void {
         for (self.list.items) |*r| r.matcher.deinit();
@@ -41,11 +45,30 @@ const Rules = struct {
                 .matcher = try pico.Matcher.init(a, pattern, .{ .dot = dot, .nonegate = true }),
                 .negative = negative or ignore,
             });
-            if (!negative and !ignore) self.positive = true;
+            self.simple = self.simple and simpleSelector(pattern);
+            if (!negative and !ignore) {
+                const leaf = literalLeaf(pattern);
+                if (!self.positive) {
+                    self.shared_leaf = leaf;
+                } else if (self.shared_leaf) |expected| {
+                    if (leaf == null or !std.mem.eql(u8, leaf.?, expected)) self.shared_leaf = null;
+                }
+                self.positive = true;
+            }
         }
     }
 
     fn keep(self: *const Rules, a: Allocator, path: Text) !bool {
+        // Complex or exceptionally deep selectors can exhaust a matcher
+        // work budget even for the wrong leaf. Keep their normal error path.
+        if (self.simple and path.len <= 4096) {
+            if (self.shared_leaf) |leaf| {
+                if (!std.mem.eql(u8, leaf, std.fs.path.basenamePosix(path))) {
+                    if (!std.unicode.utf8ValidateSlice(path)) return error.InvalidUtf8;
+                    return false;
+                }
+            }
+        }
         var accepted = false;
         for (self.list.items) |*rule| {
             if (!rule.negative) {
@@ -64,6 +87,29 @@ const Rules = struct {
         return accepted;
     }
 };
+
+fn literalLeaf(pattern: Text) ?Text {
+    const leaf = std.fs.path.basenamePosix(pattern);
+    if (leaf.len == 0) return null;
+    for (leaf) |ch| switch (ch) {
+        '0'...'9', 'A'...'Z', 'a'...'z', '.', '_', '-' => {},
+        else => return null,
+    };
+    return leaf;
+}
+
+// At most 64 components and one alternative on a path of at most 4096
+// bytes keep the match matrix below 64 * 4098 cells. Only whole-component
+// stars are allowed, so there are no nested expressions to expand.
+fn simpleSelector(pattern: Text) bool {
+    if (std.mem.countScalar(u8, pattern, '/') >= 64) return false;
+    var parts = std.mem.splitScalar(u8, pattern, '/');
+    while (parts.next()) |part| {
+        if (std.mem.eql(u8, part, "*") or std.mem.eql(u8, part, "**")) continue;
+        if (literalLeaf(part) == null) return false;
+    }
+    return true;
+}
 
 fn isExclusion(pattern: Text) bool {
     return pattern.len > 0 and pattern[0] == '!' and (pattern.len == 1 or pattern[1] != '(');
@@ -211,4 +257,43 @@ test "compilation, traversal and copying names unwind on allocation failure" {
         try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = "" });
     }
     try t.checkAllAllocationFailures(t.allocator, scanWithAllocator, .{tmp.dir});
+}
+
+test "only a common literal leaf can rule out a file before matching" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]Text{ "manifest.json", "a.txt", "b.txt", "notes" }) |name| {
+        try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = "" });
+    }
+    try expectPaths(tmp.dir, &.{ "manifest.json", "**/manifest.json", "!notes" }, .{}, &.{"manifest.json"});
+    try expectPaths(tmp.dir, &.{ "manifest.json", "notes", "manifest.json" }, .{}, &.{ "manifest.json", "notes" });
+    try expectPaths(tmp.dir, &.{ "manifest.json", "*.txt" }, .{}, &.{ "a.txt", "b.txt", "manifest.json" });
+    try expectPaths(tmp.dir, &.{ "{a,b}.txt", "manifest.json" }, .{}, &.{ "a.txt", "b.txt", "manifest.json" });
+    try expectPaths(tmp.dir, &.{ "[ab].txt", "manifest.json" }, .{}, &.{ "a.txt", "b.txt", "manifest.json" });
+    try t.expectEqualStrings("v1-alpha_x.json", literalLeaf("**/v1-alpha_x.json").?);
+    try t.expect(literalLeaf("**/a?.txt") == null);
+    try t.expect(literalLeaf("**/a\\.txt") == null);
+}
+
+test "a literal filter still rejects invalid path encodings" {
+    var rules: Rules = .{};
+    defer rules.deinit(t.allocator);
+    try rules.parse(t.allocator, &.{"**/package.json"}, false, false);
+    try t.expectError(error.InvalidUtf8, rules.keep(t.allocator, "a/\xff"));
+}
+
+test "only short literal and star selectors use the fast path" {
+    try t.expect(simpleSelector("apps/*/package.json"));
+    try t.expect(simpleSelector("**/node_modules/**"));
+    var deep: [129]u8 = undefined;
+    for (&deep, 0..) |*ch, i| ch.* = if (i % 2 == 0) 'p' else '/';
+    try t.expect(simpleSelector(deep[0..127]));
+    try t.expect(!simpleSelector(&deep));
+    try t.expect(!simpleSelector("{apps,packages}/package.json"));
+    var rules: Rules = .{};
+    defer rules.deinit(t.allocator);
+    try rules.parse(t.allocator, &.{"**/package.json"}, false, false);
+    try t.expect(rules.simple);
+    try rules.parse(t.allocator, &.{"!(skip)/**"}, true, false);
+    try t.expect(!rules.simple);
 }
