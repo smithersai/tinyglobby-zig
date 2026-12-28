@@ -1,0 +1,98 @@
+# tinyglobby-zig
+
+Find regular files under an open POSIX directory. The first target is the
+[Smithers workspace package selector](https://github.com/smithersai/smithers/tree/11433a279ac00036d6075d413d601dbd5b0f287b/packages/repo-targets/scripts).
+It needs the files-only behavior of tinyglobby 0.2.17 with directory expansion
+disabled. The library uses [fdir](https://github.com/smithersai/fdir-zig)
+for traversal and [picomatch](https://github.com/smithersai/picomatch-zig)
+for matching. It has no JavaScript runtime dependency.
+
+## Run the example
+
+Use Zig 0.17.1 on Linux with the ICU headers and libraries installed.
+On Ubuntu, install `libicu-dev`. The first build downloads the pinned
+archives in [build.zig.zon](build.zig.zon) and their dependencies.
+
+```sh
+zig build test
+zig build example
+```
+
+The [example](examples/main.zig) prints `packages/core/package.json` on
+standard error. Its tree also contains a docs package and a manifest under `other/`.
+Only the core manifest survives both patterns.
+
+## Use in another build
+
+For a sibling checkout, add `.tinyglobby = .{ .path = "../tinyglobby-zig" },`
+to the dependencies in your build.zig.zon. In build.zig, add the module
+to the executable that will call it.
+
+```zig
+const tiny = b.dependency("tinyglobby", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("tinyglobby", tiny.module("tinyglobby"));
+```
+
+Pass a borrowed directory handle, allocator and I/O interface. The caller
+owns the returned slices and can close the directory immediately after
+the call. Call `deinit` once on the result.
+
+```zig
+const tiny = @import("tinyglobby");
+var paths = try tiny.glob(allocator, io, root, &.{
+    "packages/*/package.json",
+    "!packages/docs/package.json",
+}, .{ .ignore = &.{ "**/node_modules/**", "**/bower_components/**" } });
+defer paths.deinit();
+for (paths.items) |name| std.debug.print("{s}\n", .{name});
+```
+
+## Selection rules
+
+- Results use relative UTF-8 paths with `/` separators. One traversal
+  avoids duplicates when inclusions overlap. Results sort by path bytes.
+- Use positive patterns to select files. A leading `!` excludes a file
+  or an entire subtree regardless of argument order. Escape a literal
+  leading bang as `\\!` in a Zig string. A negative extglob such as
+  `!(docs)` is a pattern. Use positive patterns in `ignore`.
+- Empty and exclusion-only selections return no files without walking.
+  Globs skip leading dots by default. Set `.dot = true` or name the
+  hidden component explicitly.
+- Absolute paths, parent components, NUL bytes and invalid UTF-8 in
+  active patterns return `error.InvalidPattern`. Pattern compilation,
+  allocation, I/O and traversal errors propagate without partial results.
+
+## Boundaries
+
+The walker never follows symlinks. An encountered link returns
+`error.SymlinkEncountered` unless you choose `.skip_symlinks = true`.
+The latter omits the link and its target through that path. npm follows
+links by default, so compare link-dependent workspaces before switching.
+
+The two dependency ignores shown above together prune those directories
+before opening them. Other matches are evaluated after the walk, including
+exclusions on ancestor paths. A scan may visit unrelated directories and
+encounter their errors. Default limits are 1,000,000 visited entries and
+64 MiB of candidate path bytes before selection. Adjust `max_entries` and
+`max_path_bytes` for larger trees. Neither budget measures total memory.
+
+Directory expansion, streaming, Windows paths, arbitrary JavaScript
+glob syntax and upstream traversal order are outside this interface.
+The [picomatch compatibility notes](https://github.com/smithersai/picomatch-zig#compatibility-and-limits)
+describe extglob, Unicode and brace expansion limits.
+
+## Compatibility tests and upgrades
+
+Run `./test/check.sh` with Bash, Node.js 24, curl, tar and OpenSSL. The
+script verifies npm archive digests before loading tinyglobby 0.2.17,
+fdir 6.5.0 and picomatch 4.0.7. It compares 132 selections on the same
+83 files, including all 13 workspace selectors, both dot modes, overlapping
+patterns, exclusions and Unicode names. Native tests also exercise links,
+allocation failures, ownership and traversal budgets.
+
+For reproducible use, pin a tested Git revision and its Zig package hash.
+Before upgrading, compare the sorted manifest paths against your previous
+build on each supported filesystem. Keep the old pin for rollback.
+This library writes no persistent state.
+
+[MIT license](LICENSE)

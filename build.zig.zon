@@ -1,0 +1,17 @@
+.{
+    .name = .tinyglobby,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0x4f4ec012de37b9a1,
+    .paths = .{ "build.zig", "build.zig.zon", "src", "test", "examples", "LICENSE", "README.md" },
+    .dependencies = .{
+        .fdir = .{
+            .url = "https://github.com/smithersai/fdir-zig/archive/597f552887329c333a8fa3ce0e3dfd1c5269bf67.tar.gz",
+            .hash = "fdir-0.1.0-6Wmqe11eAABUyvX79iXYWkFagrtIWseFRPIFB-Y2r3by",
+        },
+        .picomatch = .{
+            .url = "https://github.com/smithersai/picomatch-zig/archive/118a44a5c6a7abe77cf74474ce8d6a46671550de.tar.gz",
+            .hash = "picomatch-0.1.0-GXoJCE5kAAAY5KnUsCoNtxzfgFmltOxVTvRmhgP_f7Xc",
+        },
+    },
+}
