@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 zig fmt --check build.zig build.zig.zon src examples test
 zig build test --summary all
+(cd test/consumer && zig build test --summary all)
 work="$(mktemp -d)"
 mkdir -p .zig-cache
 mkdir .zig-cache/tiny-fixtures || { rmdir "$work"; exit 1; }

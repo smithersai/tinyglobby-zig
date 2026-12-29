@@ -1,0 +1,14 @@
+.{
+    .name = .glob_consumer,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0xff006b579196f999,
+    .dependencies = .{
+        .tinyglobby = .{ .path = "../.." },
+        .glob = .{
+            .url = "https://github.com/smithersai/glob-zig/archive/6173057bdfd690197dc2cbd0604ce3547b69270d.tar.gz",
+            .hash = "glob-0.1.0-pc9HNa58AABCe-YoPcSKJDyFKMKEsjsEeRthc1JSRNcb",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "test.zig" },
+}

@@ -9,11 +9,13 @@ for matching. It has no JavaScript runtime dependency.
 
 ## Run the example
 
-Use Zig 0.17.1 on Linux with the ICU headers and libraries installed.
+Use Git and Zig 0.17.1 on Linux with the ICU headers and libraries installed.
 On Ubuntu, install `libicu-dev`. The first build downloads the pinned
 archives in [build.zig.zon](build.zig.zon) and their dependencies.
 
 ```sh
+git clone https://github.com/smithersai/tinyglobby-zig.git
+cd tinyglobby-zig
 zig build test
 zig build example
 ```
@@ -22,16 +24,63 @@ The [example](examples/main.zig) prints `packages/core/package.json` on
 standard error. Its tree also contains a docs package and a manifest under `other/`.
 Only the core manifest survives both patterns.
 
-## Use in another build
+## Select a manifest in a new project
 
-For a sibling checkout, add `.tinyglobby = .{ .path = "../tinyglobby-zig" },`
-to the dependencies in your build.zig.zon. In build.zig, add the module
-to the executable that will call it.
+Create an empty sibling directory called `selector` next to `tinyglobby-zig`.
+In that directory, run `zig init`. In the generated `build.zig.zon`,
+add this entry inside `.dependencies`.
 
 ```zig
-const tiny = b.dependency("tinyglobby", .{ .target = target, .optimize = optimize });
-exe.root_module.addImport("tinyglobby", tiny.module("tinyglobby"));
+.tinyglobby = .{ .path = "../tinyglobby-zig" },
 ```
+
+In `build.zig`, immediately after the statement that creates `exe`, insert
+the following two lines.
+
+```zig
+const dep = b.dependency("tinyglobby", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("tinyglobby", dep.module("tinyglobby"));
+```
+
+Replace `src/main.zig` with the following program.
+
+```zig
+const std = @import("std");
+const tiny = @import("tinyglobby");
+
+pub fn main(init: std.process.Init) !void {
+    const root = try std.Io.Dir.cwd().openDir(init.io, "../tinyglobby-zig/examples/workspace", .{});
+    defer root.close(init.io);
+    var matches = try tiny.glob(init.gpa, init.io, root, &.{"packages/core/package.json"}, .{});
+    defer matches.deinit();
+    for (matches.items) |path| std.debug.print("{s}\n", .{path});
+}
+```
+
+Run `zig build run`. The program writes `packages/core/package.json` to
+standard error. Change `core` to `docs` in the pattern and run it again.
+Expect `packages/docs/package.json`. Restore the original pattern. Remove
+only the disposable `selector` directory when finished.
+
+## Combine results with Glob
+
+In the library checkout, run the independent consumer test.
+
+```sh
+(cd test/consumer && zig build test --summary all)
+```
+
+Expect one passing test. [This consumer](test/consumer/test.zig) passes
+both results to a function accepting `glob.Paths`. A compiler diagnostic
+that prints `expected type 'root.Paths', found 'root.Paths'` can mean the
+two packages use different fdir modules. Check both package manifests.
+[Glob at 6173057](https://github.com/smithersai/glob-zig/commit/6173057bdfd690197dc2cbd0604ce3547b69270d)
+and this revision use the same
+[fdir at 45d9761](https://github.com/smithersai/fdir-zig/commit/45d9761b9816f882865950e5aebdd11f92c09769).
+Use the same target and optimization settings for both. Glob is a test
+dependency only. The library keeps its original two dependencies.
+
+## Ownership and exclusions
 
 Pass a borrowed directory handle, allocator and I/O interface. The caller
 owns the returned slices and can close the directory immediately after
@@ -93,6 +142,8 @@ allocation failures, ownership and traversal budgets.
 For reproducible use, pin a tested Git revision and its Zig package hash.
 Before upgrading, compare the sorted manifest paths against your previous
 build on each supported filesystem. Keep the old pin for rollback.
-This library writes no persistent state.
+This library writes no persistent state. If you roll back to the earlier
+fdir revision, keep the scanners' result types separate. Pass the borrowed
+`items` slices to common code and release each result through its owner.
 
 [MIT license](LICENSE)

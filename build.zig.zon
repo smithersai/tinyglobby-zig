@@ -3,11 +3,11 @@
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x4f4ec012de37b9a1,
-    .paths = .{ "build.zig", "build.zig.zon", "src", "test", "examples", "LICENSE", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "test", "examples", "LICENSE", "README.md", "CHANGELOG.md" },
     .dependencies = .{
         .fdir = .{
-            .url = "https://github.com/smithersai/fdir-zig/archive/597f552887329c333a8fa3ce0e3dfd1c5269bf67.tar.gz",
-            .hash = "fdir-0.1.0-6Wmqe11eAABUyvX79iXYWkFagrtIWseFRPIFB-Y2r3by",
+            .url = "https://github.com/smithersai/fdir-zig/archive/45d9761b9816f882865950e5aebdd11f92c09769.tar.gz",
+            .hash = "fdir-0.1.0-6Wmqe-dnAABX_dvATqFrGiRBxTH1VsC_-N6a0b8qY-7y",
         },
         .picomatch = .{
             .url = "https://github.com/smithersai/picomatch-zig/archive/f1bd132fd40faee299dd8e95922e2cbef615828e.tar.gz",
