@@ -10,8 +10,8 @@
             .hash = "fdir-0.1.0-6Wmqe-dnAABX_dvATqFrGiRBxTH1VsC_-N6a0b8qY-7y",
         },
         .picomatch = .{
-            .url = "https://github.com/smithersai/picomatch-zig/archive/f1bd132fd40faee299dd8e95922e2cbef615828e.tar.gz",
-            .hash = "picomatch-0.1.0-GXoJCE5kAAAkAX320_LcpuMY60ldASBDFGEOzsemQhDw",
+            .url = "https://github.com/smithersai/picomatch-zig/archive/277a96d96ce186cae52e88252483a26788a5a47e.tar.gz",
+            .hash = "picomatch-0.1.0-GXoJCPigAABpcUVaytpPJor0jCSAgpz5DObfSq9-Az5Z",
         },
     },
 }

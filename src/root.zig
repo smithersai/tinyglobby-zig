@@ -5,7 +5,11 @@ const pico = @import("picomatch");
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
 
+pub const ExpansionLimits = pico.ExpansionLimits;
+
 pub const Options = struct {
+    /// Bound each compiled selector, including negations and ignores.
+    strict_brace_limits: ?ExpansionLimits = null,
     ignore: []const Text = &.{},
     dot: bool = false,
     /// Links are never followed. By default an encountered link fails the scan.
@@ -33,7 +37,7 @@ const Rules = struct {
         self.list.deinit(a);
     }
 
-    fn parse(self: *Rules, a: Allocator, patterns: []const Text, ignore: bool, dot: bool) !void {
+    fn parse(self: *Rules, a: Allocator, patterns: []const Text, ignore: bool, options: Options) !void {
         for (patterns) |raw| {
             if (raw.len == 0) continue;
             const negative = isExclusion(raw);
@@ -42,7 +46,11 @@ const Rules = struct {
             if (pattern.len == 0 or std.mem.eql(u8, pattern, ".")) continue;
             try self.list.ensureUnusedCapacity(a, 1);
             self.list.appendAssumeCapacity(.{
-                .matcher = try pico.Matcher.init(a, pattern, .{ .dot = dot, .nonegate = true }),
+                .matcher = try pico.Matcher.init(a, pattern, .{
+                    .dot = options.dot,
+                    .nonegate = true,
+                    .strict_brace_limits = options.strict_brace_limits,
+                }),
                 .negative = negative or ignore,
             });
             self.simple = self.simple and simpleSelector(pattern);
@@ -148,9 +156,9 @@ pub const Paths = fdir.Paths;
 pub fn glob(allocator: Allocator, io: std.Io, root: std.Io.Dir, patterns: []const Text, options: Options) !Paths {
     var rules: Rules = .{};
     defer rules.deinit(allocator);
-    try rules.parse(allocator, patterns, false, options.dot);
+    try rules.parse(allocator, patterns, false, options);
     if (!rules.positive) return .{ .allocator = allocator, .items = &.{} };
-    try rules.parse(allocator, options.ignore, true, options.dot);
+    try rules.parse(allocator, options.ignore, true, options);
     const skip_dependencies = contains(options.ignore, "**/node_modules/**") and
         contains(options.ignore, "**/bower_components/**");
     var candidates = try fdir.crawl(allocator, io, root, .{
@@ -212,6 +220,30 @@ test "negative-only patterns do no work and invalid roots fail before walking" {
     }
     try t.expectError(error.EntryLimitExceeded, glob(t.allocator, t.io, tmp.dir, &.{"*"}, .{ .max_entries = 0 }));
     try t.expectError(error.ResultLimitExceeded, glob(t.allocator, t.io, tmp.dir, &.{"*"}, .{ .max_path_bytes = 1 }));
+}
+
+test "named classes and short extension globs compare complete file lists" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]Text{ "a.ts", "é.ts", "a.", "a.." }) |name| try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = "" });
+    try expectPaths(tmp.dir, &.{"[[:alpha:]].ts"}, .{}, &.{"a.ts"});
+    try expectPaths(tmp.dir, &.{"*.*"}, .{}, &.{ "a..", "a.ts", "é.ts" });
+    try expectPaths(tmp.dir, &.{ "*.ts", "![[:alpha:]].ts" }, .{}, &.{"é.ts"});
+}
+
+test "strict limits apply to each selector before traversal" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]Text{ "a.ts", "b.ts", "c.ts" }) |name| try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = "" });
+    const short: Options = .{ .strict_brace_limits = .{ .max_results = 1 }, .max_entries = 0 };
+    try t.expectError(error.ExpansionLimit, glob(t.allocator, t.io, tmp.dir, &.{"{a,b}.ts"}, short));
+    try t.expectError(error.ExpansionLimit, glob(t.allocator, t.io, tmp.dir, &.{ "*.ts", "!{a,b}.ts" }, short));
+    var ignored = short;
+    ignored.ignore = &.{"{a,b}.ts"};
+    try t.expectError(error.ExpansionLimit, glob(t.allocator, t.io, tmp.dir, &.{"*.ts"}, ignored));
+    const exact: Options = .{ .strict_brace_limits = .{ .max_results = 2 } };
+    try expectPaths(tmp.dir, &.{ "{a,b}.ts", "{b,c}.ts", "!{a,c}.ts" }, exact, &.{"b.ts"});
+    try expectPaths(tmp.dir, &.{"*.ts"}, .{ .ignore = ignored.ignore, .strict_brace_limits = exact.strict_brace_limits }, &.{"c.ts"});
 }
 
 test "paths outlive directory handles and patterns" {
@@ -278,7 +310,7 @@ test "only a common literal leaf can rule out a file before matching" {
 test "a literal filter still rejects invalid path encodings" {
     var rules: Rules = .{};
     defer rules.deinit(t.allocator);
-    try rules.parse(t.allocator, &.{"**/package.json"}, false, false);
+    try rules.parse(t.allocator, &.{"**/package.json"}, false, .{});
     try t.expectError(error.InvalidUtf8, rules.keep(t.allocator, "a/\xff"));
 }
 
@@ -292,8 +324,8 @@ test "only short literal and star selectors use the fast path" {
     try t.expect(!simpleSelector("{apps,packages}/package.json"));
     var rules: Rules = .{};
     defer rules.deinit(t.allocator);
-    try rules.parse(t.allocator, &.{"**/package.json"}, false, false);
+    try rules.parse(t.allocator, &.{"**/package.json"}, false, .{});
     try t.expect(rules.simple);
-    try rules.parse(t.allocator, &.{"!(skip)/**"}, true, false);
+    try rules.parse(t.allocator, &.{"!(skip)/**"}, true, .{});
     try t.expect(!rules.simple);
 }

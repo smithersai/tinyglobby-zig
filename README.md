@@ -130,6 +130,17 @@ glob syntax and upstream traversal order are outside this interface.
 The [picomatch compatibility notes](https://github.com/smithersai/picomatch-zig#compatibility-and-limits)
 describe extglob, Unicode and brace expansion limits.
 
+### Reject incomplete brace lists
+
+Set `.strict_brace_limits = .{}` for build inputs that require every
+alternative. The limits apply separately to each inclusion, exclusion
+and active ignore pattern before traversal. With `a.ts`, `b.ts` and
+`c.ts` present, `*.ts` plus `!{a,b}.ts` selects only `c.ts` with
+`.strict_brace_limits = .{ .max_results = 2 }`. Reducing that limit
+to one returns `error.ExpansionLimit`. A byte overrun has the same
+result. Depth and work overruns return `error.DepthLimit` and
+`error.WorkLimit`. The default `null` retains bounded partial lists.
+
 ## Compatibility tests and upgrades
 
 Run `./test/check.sh` with Bash, Node.js 24, curl, tar and OpenSSL. The
@@ -138,6 +149,11 @@ fdir 6.5.0 and picomatch 4.0.7. It compares 132 selections on the same
 83 files, including all 13 workspace selectors, both dot modes, overlapping
 patterns, exclusions and Unicode names. Native tests also exercise links,
 allocation failures, ownership and traversal budgets.
+
+The new matcher uses ASCII for named classes. For example, `[[:alpha:]].ts`
+drops `é.ts`. The short pattern `*.*` now skips `a.`. Compare these
+names on upgrade even if you leave `strict_brace_limits` unset.
+Remove that field before restoring the previous pin.
 
 For reproducible use, pin a tested Git revision and its Zig package hash.
 Before upgrading, compare the sorted manifest paths against your previous
